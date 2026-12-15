@@ -31,13 +31,30 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Build APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Prepare release signing
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_B64" ]; then
+            echo "No release keystore secret configured; APK will be unsigned." >&2
+            exit 1
+          fi
+          echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          SIGNING_ARGS="-Pandroid.injected.signing.store.file=$RUNNER_TEMP/release.jks -Pandroid.injected.signing.store.password=$RELEASE_KEYSTORE_PASSWORD -Pandroid.injected.signing.key.alias=$RELEASE_KEY_ALIAS -Pandroid.injected.signing.key.password=$RELEASE_KEY_PASSWORD"
+          echo "SIGNING_ARGS=$SIGNING_ARGS" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        run: ./gradlew :app:assembleRelease $SIGNING_ARGS --no-daemon
 
       - name: Name APK
         run: |
           VERSION="${GITHUB_REF_NAME:-manual}"
-          cp app/build/outputs/apk/debug/app-debug.apk "RootDetector-${VERSION}.apk"
+          APK_SRC="$(ls app/build/outputs/apk/release/*.apk | head -1)"
+          echo "Building from $APK_SRC"
+          cp "$APK_SRC" "RootDetector-${VERSION}.apk"
           echo "APK=RootDetector-${VERSION}.apk" >> "$GITHUB_ENV"
 
       - name: Upload workflow artifact
